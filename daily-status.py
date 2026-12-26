@@ -19,7 +19,7 @@ import xml.etree.ElementTree as ET
 import matplotlib.pyplot as plt
 
 # Absolute path to this Git repository on the Raspberry Pi
-REPO_PATH = "/home/juan/pi-daily-status"
+REPO_PATH = os.path.dirname(os.path.realpath(__file__))
 
 # Scheduling behavior
 # Monday=0 ... Sunday=6
