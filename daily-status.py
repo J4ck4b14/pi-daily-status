@@ -710,57 +710,63 @@ def append_entry(filepath):
         f.write(entry)
 
 
+def push_with_retry(attempts=3):
+    """Retry transient push failures without rewriting remote history."""
+    for attempt in range(1, attempts + 1):
+        result = run(["git", "push"], check=False)
+        if result.returncode == 0:
+            return
+        print(f"Git push failed (attempt {attempt}/{attempts}).", flush=True)
+        print(result.stderr, flush=True)
+        if attempt < attempts:
+            time.sleep(2 ** attempt)
+    raise SystemExit(result.returncode)
+
+
 def main():
-    """
-    Main script flow:
-    - respect skip rules unless forced
-    - optionally wait a random delay
-    - pull latest repo changes
-    - avoid duplicate daily entries
-    - append report
-    - stage, commit and push updates
-    """
+    """Collect, commit and publish a daily report, with safe push recovery."""
     force_run = "--force" in sys.argv
-
     now = datetime.datetime.now()
-
     if not force_run and now.weekday() in SKIP_WEEKDAYS:
         print("Skipping today because of weekday rule.")
         return
-
     if not force_run and random.random() < SKIP_CHANCE:
         print("Skipping today due to random skip chance.")
         return
 
     delay = 0 if force_run else random.randint(MIN_DELAY, MAX_DELAY)
-    print(f"Sleeping for {delay} seconds...")
+    print(f"Sleeping for {delay} seconds...", flush=True)
     time.sleep(delay)
 
     run(["git", "pull", "--rebase"])
-
     filepath, filename = ensure_month_file()
-
     if entry_for_today_exists(filepath):
-        print("Today's entry already exists. Nothing to do.")
+        # A previous execution may have committed the report but failed to push.
+        ahead = run(["git", "rev-list", "--count", "@{upstream}..HEAD"])
+        if int(ahead.stdout.strip()) > 0:
+            print("Today's entry exists locally; retrying publication.", flush=True)
+            push_with_retry()
+        else:
+            print("Today's entry already exists. Nothing to do.")
         return
 
     append_entry(filepath)
-
     run(["git", "add", filename])
-    run(["git", "add", "history.json"], check=False)
-    run(["git", "add", "cpu_temp.png"], check=False)
-    run(["git", "add", "disk_usage.png"], check=False)
+    for artifact in ("history.json", "cpu_temp.png", "disk_usage.png"):
+        if os.path.isfile(os.path.join(REPO_PATH, artifact)):
+            run(["git", "add", artifact])
 
     diff = run(["git", "diff", "--cached", "--quiet"], check=False)
     if diff.returncode == 0:
         print("No staged changes.")
         return
+    if diff.returncode != 1:
+        print(diff.stderr, flush=True)
+        raise SystemExit(diff.returncode)
 
-    commit_message = random.choice(COMMIT_MESSAGES)
-    run(["git", "commit", "-m", commit_message])
-    run(["git", "push"])
-
-    print("Done.")
+    run(["git", "commit", "-m", random.choice(COMMIT_MESSAGES)])
+    push_with_retry()
+    print("Done.", flush=True)
 
 
 if __name__ == "__main__":
